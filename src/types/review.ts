@@ -8,3 +8,5 @@ export interface ReviewDocument {
   cardId: string;
   review: ReviewData;
 }
+
+export type SessionMode = "study" | "review";

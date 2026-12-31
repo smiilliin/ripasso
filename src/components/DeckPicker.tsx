@@ -1,4 +1,5 @@
 import { getCardIndex, getDeckIndex } from "@/services/deckService";
+import type { SessionMode } from "@/types/review";
 import type { DeckInfo } from "@/types/deck";
 import type { User } from "firebase/auth";
 import { useEffect, useState } from "react";
@@ -8,7 +9,7 @@ interface DeckPickerProps {
   isSeeding: boolean;
   user: User | null;
   onSeedDecks: () => void;
-  onSelectDeck: (deckId: string) => void;
+  onSelectDeck: (deckId: string, mode: SessionMode) => void;
 }
 
 export function DeckPicker({
@@ -54,7 +55,7 @@ export function DeckPicker({
   return (
     <section className="deck-picker" aria-labelledby="deck-picker-title">
       <div className="deck-picker-header">
-        <p className="eyebrow">학습할 묶음을 고르세요</p>
+        <p className="eyebrow">학습하거나 복습할 묶음을 고르세요</p>
         <h2 id="deck-picker-title">카드 묶음</h2>
       </div>
 
@@ -77,12 +78,7 @@ export function DeckPicker({
             const unlockedIndex = deckIndexes[deck.id] ?? null;
 
             return (
-              <button
-                className="deck-card"
-                key={deck.id}
-                type="button"
-                onClick={() => onSelectDeck(deck.id)}
-              >
+              <article className="deck-card" key={deck.id}>
                 <span className="deck-meta">
                   {deck.language} · {deck.level} · {deck.cardcount} cards
                 </span>
@@ -96,7 +92,11 @@ export function DeckPicker({
                 ) : (
                   <span className="deck-progress">[ ]</span>
                 )}
-              </button>
+                <div className="deck-card-actions">
+                  <button type="button" className="primary-button" onClick={() => onSelectDeck(deck.id, "study")}>학습하기</button>
+                  <button type="button" className="secondary-button" onClick={() => onSelectDeck(deck.id, "review")}>복습만 하기</button>
+                </div>
+              </article>
             );
           })}
         </div>

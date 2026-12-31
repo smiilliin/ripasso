@@ -132,6 +132,20 @@ button:focus-visible {
   text-align: left;
 }
 
+.deck-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.deck-card-actions button {
+  width: 100%;
+  padding: 10px 8px;
+  white-space: nowrap;
+}
+
 .deck-meta {
   color: var(--accent);
   font-size: 13px;

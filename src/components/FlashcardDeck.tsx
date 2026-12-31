@@ -13,10 +13,12 @@ import { calculateNextReview, TRAINING_N } from "@/utils/reviewAlgorithm";
 import { evaluateAnswer } from "@/utils/similarity";
 import type { DeckInfo, DeckIndex, CardData } from "@/types/deck";
 import { getDeckCardsByIdx, travelDeckCards } from "@/services/deckService";
-import type { ReviewData, ReviewDocument } from "@/types/review";
+import type { ReviewData, ReviewDocument, SessionMode } from "@/types/review";
+import { collectDueCards, advanceReview } from "@/utils/reviewSession";
 
 interface FlashcardDeckProps {
   deckInfo: DeckInfo;
+  mode: SessionMode;
   reviews: ReviewDocument[];
   title: string;
   updateFlag: boolean;
@@ -131,6 +133,7 @@ const REVIEW_N = 10;
 
 export function FlashcardDeck({
   deckInfo,
+  mode,
   reviews,
   title,
   updateFlag,
@@ -143,6 +146,10 @@ export function FlashcardDeck({
   const [reviewCards, setReviewCards] = useState<Card[]>([]);
   const [leftReview, setLeftReview] = useState<Card[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const judgmentPending = useRef(false);
   const cardCache = useRef(new Map<string, CardData>());
 
   useEffect(() => {
@@ -155,8 +162,19 @@ export function FlashcardDeck({
     }
     setUpdateFlag(false);
     setLoading(true);
+    setLoadError(false);
 
     async function fetchCards(deckInfo: DeckInfo, deckIndex: DeckIndex | null) {
+      if (mode === "review") {
+        const dueCards = await collectDueCards(reviews, ids => getDeckCardsByIdx(deckInfo.id, ids, cardCache.current));
+        setStudyCards([]);
+        setReviewCards(dueCards);
+        setLeftReview([]);
+        setActiveIndex(0);
+        setReviewIndex(0);
+        setLoading(false);
+        return;
+      }
       const [rangeCardsData, reviewCardsData] = await Promise.all([
         travelDeckCards(deckInfo.id, deckIndex, EXPLORE_N),
         getDeckCardsByIdx(
@@ -197,8 +215,8 @@ export function FlashcardDeck({
       setLoading(false);
     }
 
-    void fetchCards(deckInfo, deckIndex);
-  }, [deckInfo, deckIndex, reviews, updateFlag]);
+    void fetchCards(deckInfo, deckIndex).catch(error => { console.error(error); setLoadError(true); setLoading(false); });
+  }, [deckInfo, deckIndex, reviews, updateFlag, mode, setUpdateFlag]);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [reviewIndex, setReviewIndex] = useState(0);
@@ -214,6 +232,7 @@ export function FlashcardDeck({
   const noReviewCards = reviewCards.length === 0 && leftReview.length === 0;
 
   const activeCard = useMemo(() => {
+    if (mode === "review") return reviewCards[reviewIndex] ?? null;
     if (!studyCards || studyCards.length === 0) {
       return null;
     }
@@ -225,7 +244,7 @@ export function FlashcardDeck({
     }
 
     return null;
-  }, [studyCards, activeIndex, reviewCards, reviewIndex]);
+  }, [mode, studyCards, activeIndex, reviewCards, reviewIndex, isEndCards, noReviewCards]);
 
   const getQuizMode = (review: ReviewData | null) => {
     if (!review) return null;
@@ -241,7 +260,7 @@ export function FlashcardDeck({
     if (review.level >= 1) {
       prob_weight[1] = 1;
     }
-    if (review.level > TRAINING_N) {
+    if (review.level > TRAINING_N && activeCard?.examples[0]?.target) {
       prob_weight[2] = review.level / TRAINING_N;
     }
 
@@ -271,11 +290,15 @@ export function FlashcardDeck({
     [activeCard, displayMode, quizMode],
   );
   const progress = useMemo(() => {
+    if (mode === "review") {
+      return `${Math.min(reviewIndex + 1, reviewCards.length)} / ${reviewCards.length} [집중 복습]`;
+    }
     if (isEndCards && !noReviewCards) {
       return `${reviewIndex + 1} / ${reviewCards.length} [복습]`;
     }
     return `${activeIndex + 1} / ${studyCards.length} [학습]`;
   }, [
+    mode,
     activeIndex,
     studyCards.length,
     isEndCards,
@@ -297,8 +320,8 @@ export function FlashcardDeck({
       return null;
     }
 
-    return examples[Math.round(Math.random() * (examples.length - 1))];
-  }, [activeCard]);
+    return quizMode === "cloze" ? examples[0] : examples[Math.round(Math.random() * (examples.length - 1))];
+  }, [activeCard, quizMode]);
 
   const submitClozeAnswer = () => {
     setIsAnswerVisible((current) => !current);
@@ -365,13 +388,20 @@ export function FlashcardDeck({
   const continueStudying = () => {
     setIsCycleCompleteOpen(false);
     goToCard(0);
+    goToReviewCard(0);
+    setStudyCards([]);
+    setReviewCards([]);
+    setLeftReview([]);
     setUpdateFlag(true);
     setShownOnce(false);
   };
 
   const judge = useCallback(
     (isCorrect: boolean) => {
-      if (!activeCard) return;
+      if (!activeCard || judgmentPending.current || loading) return;
+      judgmentPending.current = true;
+      setSaving(true);
+      setSaveError(false);
 
       const reviewedActiveCard = {
         ...activeCard,
@@ -379,6 +409,14 @@ export function FlashcardDeck({
       };
 
       onReviewCard(cardToReviewDocument(reviewedActiveCard)).then(() => {
+        if (mode === "review") {
+          const next = advanceReview(reviewCards, reviewIndex, leftReview, reviewedActiveCard, isCorrect);
+          setReviewCards(next.cards);
+          setLeftReview(next.retry);
+          goToReviewCard(next.index);
+          if (next.complete) setIsCycleCompleteOpen(true);
+          return;
+        }
         setStudyCards((currentCards) =>
           currentCards.map((card, index) =>
             index === activeIndex ? reviewedActiveCard : card,
@@ -429,9 +467,13 @@ export function FlashcardDeck({
           return;
         }
         // goToNext();
-      });
+      }).catch(error => { console.error(error); setSaveError(true); })
+        .finally(() => { judgmentPending.current = false; setSaving(false); });
     },
     [
+      mode,
+      loading,
+      reviewCards,
       activeIndex,
       activeCard,
       isLastCard,
@@ -453,6 +495,7 @@ export function FlashcardDeck({
             돌아가기
           </button>
           <h2>{title}</h2>
+          {mode === "review" && <p className="eyebrow">복습 전용 · 신규 카드 없음</p>}
         </div>
         <div className="deck-tools">
           <div className="segmented-control" aria-label="Display mode">
@@ -475,6 +518,18 @@ export function FlashcardDeck({
         </div>
       </div>
 
+      {loadError ? (
+        <div className="empty-state deck-empty-state">
+          <h2>카드를 불러오지 못했어요.</h2>
+          <button className="primary-button" onClick={continueStudying}>다시 시도</button>
+        </div>
+      ) : mode === "review" && !loading && !activeCard && !isCycleCompleteOpen ? (
+        <div className="empty-state deck-empty-state">
+          <h2>지금 복습할 카드가 없어요.</h2>
+          <p>복습할 날짜가 돌아오면 이곳에서 모두 복습할 수 있어요.</p>
+          <button className="secondary-button" onClick={onBackToDecks}>카드 묶음으로</button>
+        </div>
+      ) : <>
       <div
         className="flashcard"
         onClick={() => {
@@ -568,6 +623,7 @@ export function FlashcardDeck({
           className="review-button dont-know"
           type="button"
           onClick={() => judge(false)}
+          disabled={loading || saving || !activeCard}
         >
           몰라요
         </button>
@@ -576,6 +632,7 @@ export function FlashcardDeck({
             className="review-button know"
             type="button"
             onClick={() => judge(true)}
+            disabled={loading || saving || !activeCard}
           >
             알아요
           </button>
@@ -583,6 +640,9 @@ export function FlashcardDeck({
           <button className="review-button disabled" type="button"></button>
         )}
       </div>
+
+      {saveError && <p className="status-message error" role="alert">복습 결과 저장에 실패했어요. 다시 눌러 주세요.</p>}
+      </>}
 
       {loading ? (
         <div className="loading-overlay" role="presentation">
@@ -609,12 +669,11 @@ export function FlashcardDeck({
             <p className="eyebrow">한 바퀴 완료</p>
             <h2 id="cycle-complete-title">이 카드 묶음을 계속 진행할까요?</h2>
             <p>
-              모든 카드를 한 번씩 봤습니다. 바로 한 바퀴 더 돌리거나, 메인으로
-              돌아갈 수 있습니다.
+              {mode === "review" ? "복습 예정 카드를 모두 마쳤어요. 틀린 카드도 다시 떠올렸습니다." : "모든 카드를 한 번씩 봤습니다. 바로 한 바퀴 더 돌리거나, 메인으로 돌아갈 수 있습니다."}
             </p>
             <div className="cycle-complete-actions">
               <button type="button" onClick={continueStudying}>
-                계속 학습하기
+                {mode === "review" ? "남은 복습 확인" : "계속 학습하기"}
               </button>
               <button
                 className="secondary-button"

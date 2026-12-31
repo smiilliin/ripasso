@@ -18,7 +18,7 @@ import {
   saveDeckIndex,
   saveReview,
 } from "./services/deckService";
-import type { ReviewDocument } from "./types/review";
+import type { ReviewDocument, SessionMode } from "./types/review";
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -28,6 +28,8 @@ function App() {
   const [deckError, setDeckError] = useState<string | null>(null);
   const [decks, setDecks] = useState<DeckInfo[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+  const [sessionMode, setSessionMode] = useState<SessionMode>("study");
+  const [sessionReady, setSessionReady] = useState(false);
   const [reviewData, setReviewData] = useState<ReviewDocument[]>([]);
   const [deckIndex, setDeckIndex] = useState<DeckIndex | null>(null);
   const selectedDeck = decks.find((deck) => deck.id === selectedDeckId) ?? null;
@@ -38,6 +40,7 @@ function App() {
       setUser(currentUser);
       setIsLoading(false);
       setSelectedDeckId(null);
+      setSessionReady(false);
 
       if (!currentUser) {
         setDecks([]);
@@ -82,39 +85,36 @@ function App() {
     };
   }, [user]);
   useEffect(() => {
-    if (!user || !selectedDeckId) {
-      setReviewData([]);
-      return;
-    }
-
-    getReviews(user.uid, selectedDeckId).then((reviews) => {
-      setReviewData(reviews);
-    });
-  }, [user, selectedDeckId]);
-
-  useEffect(() => {
-    if (!user || !selectedDeck) {
-      return;
-    }
-
-    async function fetchUserDeck(user: User, selectedDeck: DeckInfo) {
-      try {
-        let deckIndex = await getDeckIndex(user.uid, selectedDeck.id);
-
-        if (!deckIndex) {
-          deckIndex = null;
-        }
-
-        setDeckIndex(deckIndex);
+    if (!user || !selectedDeckId) return;
+    let current = true;
+    const uid = user.uid;
+    const deckId = selectedDeckId;
+    Promise.all([getReviews(uid, deckId), sessionMode === "study" ? getDeckIndex(uid, deckId) : Promise.resolve(null)])
+      .then(([reviews, index]) => {
+        if (!current) return;
+        setReviewData(reviews);
+        setDeckIndex(index ?? null);
         setUpdateFlag(true);
-      } catch (error) {
+        setSessionReady(true);
+      })
+      .catch(error => {
+        if (!current) return;
         console.error(error);
         setDeckError("사용자 카드 묶음을 불러오지 못했습니다.");
-      }
-    }
+        setSelectedDeckId(null);
+      });
+    return () => { current = false; };
+  }, [user, selectedDeckId, sessionMode]);
 
-    void fetchUserDeck(user, selectedDeck);
-  }, [user, selectedDeck]);
+  const selectDeck = (deckId: string, mode: SessionMode) => {
+    setSessionReady(false);
+    setUpdateFlag(false);
+    setReviewData([]);
+    setDeckIndex(null);
+    setDeckError(null);
+    setSessionMode(mode);
+    setSelectedDeckId(deckId);
+  };
 
   const seedSampleDecks = async () => {
     if (!user) {
@@ -159,7 +159,7 @@ function App() {
           return next;
         });
 
-        if (deckIndex == null || review.cardId > deckIndex.unlockedIndex) {
+        if (sessionMode === "study" && (deckIndex == null || review.cardId > deckIndex.unlockedIndex)) {
           await saveDeckIndex(user.uid, selectedDeck.id, {
             unlockedIndex: review.cardId,
           });
@@ -173,9 +173,10 @@ function App() {
       } catch (error) {
         console.error(error);
         setDeckError("복습 결과를 저장하지 못했습니다.");
+        throw error;
       }
     },
-    [user, selectedDeck, setReviewData, deckIndex, setDeckIndex],
+    [user, selectedDeck, setReviewData, deckIndex, setDeckIndex, sessionMode],
   );
 
   if (isLoading) {
@@ -237,10 +238,13 @@ function App() {
       {deckError ? <p className="status-message error">{deckError}</p> : null}
       {isDecksLoading ? (
         <p className="loading">카드 묶음을 불러오는 중...</p>
+      ) : selectedDeck && !sessionReady ? (
+        <p className="loading">카드를 불러오는 중...</p>
       ) : selectedDeck ? (
         <FlashcardDeck
           deckInfo={selectedDeck}
-          key={selectedDeck.id}
+          key={selectedDeck.id + ":" + sessionMode}
+          mode={sessionMode}
           title={selectedDeck.title}
           onBackToDecks={() => setSelectedDeckId(null)}
           updateFlag={updateFlag}
@@ -255,7 +259,7 @@ function App() {
           user={user}
           isSeeding={isSeeding}
           onSeedDecks={seedSampleDecks}
-          onSelectDeck={setSelectedDeckId}
+          onSelectDeck={selectDeck}
         />
       )}
     </main>
