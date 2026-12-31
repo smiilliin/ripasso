@@ -17,6 +17,7 @@ https://ripasso-8a3bc.web.app/
 - 🧠 망각곡선 기반 복습 시스템
 - 🗂️ 묶음별 복습 전용 세션: 복습 예정일이 도래한 기존 카드 전체를 오래된 순서대로 복습하고 틀린 카드를 다음 라운드에서 다시 확인 (신규 학습 진도 유지)
 - ✍️ 예문 빈칸 퀴즈
+- 🔄 자동 업데이트: 앱 재진입 및 카드 묶음 목록에서 최신 빌드를 확인하며, 학습·복습 도중에는 새로고침하지 않습니다.
 
 ## 💗️ Screenshot
 <img width="736" height="890" alt="image" src="https://github.com/user-attachments/assets/9ee8f87e-b86b-4ba3-8935-cffc6dd7ec9c" />

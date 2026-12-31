@@ -19,6 +19,7 @@ import {
   saveReview,
 } from "./services/deckService";
 import type { ReviewDocument, SessionMode } from "./types/review";
+import { useAppUpdate } from "./utils/useAppUpdate";
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -34,6 +35,9 @@ function App() {
   const [deckIndex, setDeckIndex] = useState<DeckIndex | null>(null);
   const selectedDeck = decks.find((deck) => deck.id === selectedDeckId) ?? null;
   const [updateFlag, setUpdateFlag] = useState(false);
+
+  // Never reload while learning, reviewing, or signing in.
+  useAppUpdate(Boolean(user) && !isLoading && !selectedDeckId && !isSeeding);
 
   useEffect(() => {
     return subscribeToAuthState((currentUser) => {
